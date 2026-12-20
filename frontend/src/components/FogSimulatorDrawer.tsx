@@ -74,7 +74,7 @@ export function FogSimulatorDrawer({
             Live Telemetry Injector
           </h2>
           <p className="text-[11px] text-slate-400">
-            Calls <code className="font-mono text-sky-300">POST /trips/{trip.tripId}/simulate</code>
+            Calls <code className="font-mono text-sky-300">POST /api/trips/{trip.tripId}/simulate</code>
           </p>
         </div>
 
@@ -196,11 +196,11 @@ export function FogSimulatorDrawer({
           type="button"
           disabled={Boolean(busyAction)}
           onClick={onEvaluateTick}
-          title="Re-runs risk evaluation without worsening inputs to demonstrate AWS SNS deduplication"
+          title="Re-runs risk evaluation without worsening inputs to demonstrate alert deduplication"
           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400/50 hover:text-white disabled:opacity-60"
         >
           <RadioTower className="h-3.5 w-3.5 text-cyan-300" />
-          EventBridge Poll
+          Risk Poll Check
         </button>
         <button
           type="button"
@@ -213,11 +213,11 @@ export function FogSimulatorDrawer({
         </button>
       </div>
 
-      {/* Live AWS SNS Activity Log */}
+      {/* Live Alert Activity Log */}
       <div className="mt-5 flex min-h-0 flex-1 flex-col border-t border-slate-800 pt-4">
         <div className="mb-2.5 flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-            Live AWS SNS Activity Log
+            Live Alert &amp; Deduplication Log
           </h3>
           <span className="font-mono text-[10px] text-slate-400">
             {logs.length} events
@@ -252,12 +252,12 @@ export function FogSimulatorDrawer({
                     {isTriggered ? (
                       <span className="inline-flex items-center gap-1 rounded bg-orange-500/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-orange-200">
                         <BellRing className="h-3 w-3" />
-                        SNS ALERT TRIGGERED
+                        ALERT TRIGGERED
                       </span>
                     ) : isSuppressed ? (
                       <span className="inline-flex items-center gap-1 rounded bg-slate-700/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-200">
                         <ShieldCheck className="h-3 w-3" />
-                        SNS SUPPRESSED (DEDUPED)
+                        SUPPRESSED (DEDUPED)
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-200">

@@ -13,7 +13,7 @@ export default function HomePage() {
           <div className="max-w-3xl space-y-2.5">
             <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-300">
               <CloudFog className="h-3.5 w-3.5" />
-              AWS Winter Hackathon • Serverless Connection Monitor
+              Vercel Services • Serverless Connection Monitor
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Never Miss a Winter Rail Connection to Silent Fog Delays
@@ -28,11 +28,11 @@ export default function HomePage() {
           <div className="flex flex-wrap gap-2.5 text-xs">
             <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 text-slate-300">
               <RadioTower className="h-4 w-4 text-sky-400" />
-              <span>EventBridge 2m Eval</span>
+              <span>Vercel Schedules Eval</span>
             </div>
             <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2 text-slate-300">
               <ShieldAlert className="h-4 w-4 text-amber-400" />
-              <span>SNS Escalation Alerts</span>
+              <span>Deduplicated Escalation Alerts</span>
             </div>
           </div>
         </section>

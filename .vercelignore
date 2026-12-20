@@ -1,0 +1,13 @@
+backend/.aws-sam
+backend/tests
+backend/.pytest_cache
+backend/.venv
+backend/venv
+**/__pycache__
+*.pyc
+.git
+.env
+.env.local
+.env.*.local
+frontend/.next
+frontend/node_modules

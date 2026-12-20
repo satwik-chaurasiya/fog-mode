@@ -55,7 +55,21 @@ Because live trains may be running on time during judging, use the built-in **Fo
 
 ## 🚀 Deployment & Local Setup
 
-### 1. Deploy AWS Backend (AWS SAM)
+### Option A: Full-Stack on Vercel (Vercel Services + Upstash Redis + Vercel Schedules)
+The root [vercel.json](vercel.json) configures two Vercel Services plus a periodic Python schedule:
+- **`frontend`**: Next.js App Router (`frontend/`)
+- **`backend`**: FastAPI (`backend/main.py`) backed by Upstash Redis (`KV_REST_API_URL` / `KV_REST_API_TOKEN`)
+- **`schedules.evaluator`**: Python module schedule (`backend/jobs.py` via `vercel-schedules`) evaluating active trips periodically (`*/15 * * * *` on Hobby; up to `*/2 * * * *` on Pro/Enterprise)
+
+```bash
+vercel link
+vercel integration add upstash/upstash-kv
+vercel env pull .env.local --yes
+vercel build
+vercel --prod
+```
+
+### Option B: Deploy AWS Backend (AWS SAM)
 ```bash
 cd backend
 sam build
@@ -63,7 +77,7 @@ sam deploy --guided
 ```
 Copy the output `ApiUrl` from the SAM deployment.
 
-### 2. Run Frontend
+### Run Frontend Standalone
 ```bash
 cd frontend
 npm install

@@ -82,6 +82,20 @@ export function appendStoredLog(
   return next;
 }
 
+export function setStoredLogs(
+  tripId: string,
+  entries: AlertLogEntry[]
+): AlertLogEntry[] {
+  if (typeof window === "undefined") return entries;
+  const all = safeParse<Record<string, AlertLogEntry[]>>(
+    window.localStorage.getItem(LOGS_STORAGE_KEY),
+    {}
+  );
+  all[tripId] = entries.slice(0, 30);
+  window.localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(all));
+  return all[tripId];
+}
+
 export function clearStoredLogs(tripId: string): void {
   if (typeof window === "undefined") return;
   const all = safeParse<Record<string, AlertLogEntry[]>>(

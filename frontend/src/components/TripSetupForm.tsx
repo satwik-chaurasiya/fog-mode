@@ -623,7 +623,7 @@ export function TripSetupForm() {
         <div className="mb-6 rounded-xl border border-slate-700/70 bg-[#081020]/80 p-4">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              AWS SNS Alert Channels (Escalation Only — Deduplicated)
+              Alert Channels (Escalation Only — Deduplicated)
             </span>
             <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
               NO SPAM
@@ -674,8 +674,8 @@ export function TripSetupForm() {
         {/* Submit */}
         <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
           <p className="text-xs text-slate-400">
-            Submits <code className="font-mono text-sky-300">POST /trips</code>{" "}
-            and arms the EventBridge 2-min connection evaluator.
+            Submits <code className="font-mono text-sky-300">POST /api/trips</code>{" "}
+            and arms the Vercel Schedules connection evaluator.
           </p>
           <button
             type="submit"

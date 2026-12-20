@@ -162,7 +162,7 @@ export function TripDashboardClient() {
                   <span className="text-xs font-medium text-slate-400">
                     {trip.sourceMode === "MOCK"
                       ? "Local Risk Engine Simulation"
-                      : "Live AWS API Gateway"}
+                      : "Vercel FastAPI + Upstash Redis"}
                   </span>
                 </div>
                 <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
@@ -283,7 +283,7 @@ export function TripDashboardClient() {
                     void runSimulation(
                       "poll",
                       {},
-                      "EventBridge 2-Min Poll Check"
+                      "Scheduled Risk Poll Check"
                     )
                   }
                   onReset={() =>

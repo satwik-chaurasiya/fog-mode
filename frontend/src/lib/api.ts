@@ -24,6 +24,7 @@ import {
   getRouteMeta,
   getStoredLogs,
   saveRouteMeta,
+  setStoredLogs,
   createMockTrip,
   simulateMockTrip,
 } from "@/lib/mockStore";
@@ -253,7 +254,19 @@ export async function createTrip(
   const res = await fetch(`${apiUrl}/trips`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      ...(routeMeta
+        ? {
+            station: routeMeta.transferStation,
+            originStation: routeMeta.originStation,
+            transferStation: routeMeta.transferStation,
+            destinationStation: routeMeta.destinationStation,
+            leg1Name: routeMeta.leg1Name,
+            leg2Name: routeMeta.leg2Name,
+          }
+        : {}),
+    }),
   });
 
   if (!res.ok) {
@@ -273,20 +286,24 @@ export async function createTrip(
     (data.trip as Record<string, unknown> | undefined) ?? data;
   const normalized = normalizeApiTrip(rawTrip, tripId);
 
-  appendStoredLog(normalized.tripId, {
-    id: `api-init-${Date.now()}`,
-    timestamp: new Date().toISOString(),
-    actionLabel: "Trip Created via AWS API Gateway",
-    payloadSummary: `${normalized.leg1.trainNo} → ${normalized.leg2.trainNo}`,
-    prevRiskState: normalized.riskState,
-    nextRiskState: normalized.riskState,
-    prevRiskScore: normalized.riskScore,
-    nextRiskScore: normalized.riskScore,
-    snsStatus: "INFO",
-    snsReason: `Stored in DynamoDB (${normalized.tripId}). EventBridge monitor active.`,
-    recipientSummary: `${normalized.userEmail} / ${normalized.userPhone}`,
-    mode: "LIVE_API",
-  });
+  if (Array.isArray(data.alertLogs)) {
+    setStoredLogs(normalized.tripId, data.alertLogs as AlertLogEntry[]);
+  } else {
+    appendStoredLog(normalized.tripId, {
+      id: `api-init-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      actionLabel: "Trip Registered on Vercel Backend",
+      payloadSummary: `${normalized.leg1.trainNo} → ${normalized.leg2.trainNo}`,
+      prevRiskState: normalized.riskState,
+      nextRiskState: normalized.riskState,
+      prevRiskScore: normalized.riskScore,
+      nextRiskScore: normalized.riskScore,
+      snsStatus: "INFO",
+      snsReason: `Stored in Upstash Redis (${normalized.tripId}). Vercel Schedule monitor active.`,
+      recipientSummary: `${normalized.userEmail} / ${normalized.userPhone}`,
+      mode: "LIVE_API",
+    });
+  }
 
   return normalized;
 }
@@ -307,6 +324,9 @@ export async function fetchTrip(tripId: string): Promise<TripData> {
   }
 
   const data = (await res.json()) as Record<string, unknown>;
+  if (Array.isArray(data.alertLogs)) {
+    setStoredLogs(tripId, data.alertLogs as AlertLogEntry[]);
+  }
   const rawTrip = (data.trip as Record<string, unknown> | undefined) ?? data;
   return normalizeApiTrip(rawTrip, tripId);
 }
@@ -323,12 +343,8 @@ export async function simulateTripEvent(
 
   const apiUrl = getConfiguredApiUrl();
   const bodyToSend = payload.reset
-    ? {
-        delayMins: 0,
-        platformChange: previousTrip?.leg1.originalPlatform ?? "2",
-        forceStaleMinutes: 0,
-      }
-    : payload;
+    ? { reset: true, actionLabel }
+    : { ...payload, actionLabel };
 
   const res = await fetch(
     `${apiUrl}/trips/${encodeURIComponent(tripId)}/simulate`,
@@ -356,6 +372,11 @@ export async function simulateTripEvent(
   const nextTrip = hasCoreTripFields
     ? normalizeApiTrip(rawTrip, tripId)
     : await fetchTrip(tripId);
+
+  if (Array.isArray(data.alertLogs) && data.alertLogs.length > 0) {
+    const synced = setStoredLogs(tripId, data.alertLogs as AlertLogEntry[]);
+    return { trip: nextTrip, logEntry: synced[0] };
+  }
 
   const prevState = previousTrip?.riskState ?? nextTrip.riskState;
   const prevScore = previousTrip?.riskScore ?? nextTrip.riskScore;

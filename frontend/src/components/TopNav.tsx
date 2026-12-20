@@ -95,8 +95,8 @@ export function TopNav({
             onClick={handleToggle}
             title={
               apiUrl
-                ? `API URL: ${apiUrl}. Click to toggle between Live AWS API and Local Mock Fallback.`
-                : "NEXT_PUBLIC_API_URL not set in .env.local — Local Mock Fallback active."
+                ? `API URL: ${apiUrl}. Click to toggle between Live Vercel Backend and Local Mock Fallback.`
+                : "NEXT_PUBLIC_API_URL not set — Local Mock Fallback active."
             }
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               useMock
@@ -115,9 +115,9 @@ export function TopNav({
             ) : (
               <>
                 <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
-                <span>Live AWS API</span>
+                <span>Live Backend</span>
                 <span className="rounded bg-emerald-400/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200">
-                  API GW
+                  VERCEL
                 </span>
               </>
             )}
@@ -144,16 +144,12 @@ export function TopNav({
                 <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-sky-200">
                   NEXT_PUBLIC_API_URL
                 </code>{" "}
-                is currently empty in{" "}
+                is currently empty, so the local Risk Engine &amp; alert
+                deduplication fallback is active. Set{" "}
                 <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-sky-200">
-                  .env.local
-                </code>
-                , so the local Risk Engine &amp; SNS deduplication fallback is
-                active. Set{" "}
-                <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-sky-200">
-                  NEXT_PUBLIC_API_URL
+                  NEXT_PUBLIC_API_URL=/api
                 </code>{" "}
-                to switch to live AWS API Gateway.
+                to route requests to the FastAPI + Upstash Redis service.
               </p>
             </div>
           )}
