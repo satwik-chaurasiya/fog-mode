@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import logging
 import os
 import threading
 import time
@@ -15,7 +16,12 @@ from typing import Any, Callable
 import jwt
 from fastapi import HTTPException, Request, status
 
+logger = logging.getLogger(__name__)
 _JWKS_CACHE_TTL_SECONDS = 3600
+_JWKS_HEADERS = {
+    "Accept": "application/json",
+    "User-Agent": "FogModeBackend/1.0",
+}
 _jwks_lock = threading.Lock()
 _jwks_cache: tuple[float, jwt.PyJWKSet] | None = None
 
@@ -61,32 +67,39 @@ def _fetch_jwks() -> jwt.PyJWKSet:
 
         jwks_url = (os.environ.get("CLERK_JWKS_URL") or "").strip()
         secret_key = (os.environ.get("CLERK_SECRET_KEY") or "").strip()
+        issuer = (os.environ.get("CLERK_ISSUER") or "").strip() or _derive_clerk_issuer_from_pk()
 
+        candidates: list[tuple[str, dict[str, str]]] = []
         if jwks_url:
-            req = urllib.request.Request(jwks_url, headers={"Accept": "application/json"})
-        elif secret_key:
-            req = urllib.request.Request(
-                "https://api.clerk.com/v1/jwks",
-                headers={
-                    "Accept": "application/json",
-                    "Authorization": f"Bearer {secret_key}",
-                },
-            )
+            candidates.append((jwks_url, dict(_JWKS_HEADERS)))
         else:
-            issuer = _derive_clerk_issuer_from_pk()
-            if not issuer:
-                raise RuntimeError("Clerk JWKS source is not configured")
-            req = urllib.request.Request(
-                f"{issuer}/.well-known/jwks.json",
-                headers={"Accept": "application/json"},
-            )
+            if secret_key:
+                candidates.append(
+                    (
+                        "https://api.clerk.com/v1/jwks",
+                        {**_JWKS_HEADERS, "Authorization": f"Bearer {secret_key}"},
+                    )
+                )
+            if issuer:
+                candidates.append((f"{issuer}/.well-known/jwks.json", dict(_JWKS_HEADERS)))
 
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        if not candidates:
+            raise RuntimeError("Clerk JWKS source is not configured")
 
-        jwk_set = jwt.PyJWKSet.from_dict(data)
-        _jwks_cache = (now, jwk_set)
-        return jwk_set
+        last_exc: Exception | None = None
+        for url, hdrs in candidates:
+            try:
+                req = urllib.request.Request(url, headers=hdrs)
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                jwk_set = jwt.PyJWKSet.from_dict(data)
+                _jwks_cache = (now, jwk_set)
+                return jwk_set
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("Clerk JWKS fetch failed from %s: %s", url.split("?")[0], type(exc).__name__)
+
+        raise RuntimeError(f"All Clerk JWKS sources failed: {type(last_exc).__name__}")
 
 
 def _extract_token(request: Request) -> str | None:
@@ -121,17 +134,22 @@ def _is_admin_claim(user_id: str, claims: dict[str, Any]) -> tuple[str, bool]:
 
 def verify_clerk_token(token: str) -> AuthContext:
     """Verify a Clerk JWT signature, expiry, and issuer against Clerk JWKS."""
+    global _jwks_cache
     try:
         header = jwt.get_unverified_header(token)
         kid = header.get("kid")
         jwk_set = _fetch_jwks()
+        if kid and kid not in {k.key_id for k in jwk_set.keys}:
+            with _jwks_lock:
+                _jwks_cache = None
+            jwk_set = _fetch_jwks()
         signing_key = jwk_set[kid] if kid else jwk_set.keys[0]
 
         issuer = (os.environ.get("CLERK_ISSUER") or "").strip() or _derive_clerk_issuer_from_pk()
         decode_kwargs: dict[str, Any] = {
             "algorithms": ["RS256"],
             "options": {"require": ["exp", "sub"]},
-            "leeway": 10,
+            "leeway": 60,
         }
         if issuer:
             decode_kwargs["issuer"] = issuer
@@ -140,6 +158,7 @@ def verify_clerk_token(token: str) -> AuthContext:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.warning("Clerk JWT verification failed: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token",

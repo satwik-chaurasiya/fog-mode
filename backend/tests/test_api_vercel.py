@@ -324,3 +324,47 @@ def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
     assert is_safe_webhook_url("https://localhost/alert") is False
     assert is_safe_webhook_url("https://169.254.169.254/latest/meta-data/") is False
     assert is_safe_webhook_url("https://127.0.0.1/alert") is False
+
+
+def test_fetch_jwks_sends_custom_user_agent_and_falls_back(monkeypatch):
+    import json as _json
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
+    public_jwk["kid"] = "ua-kid-1"
+    jwks_payload = _json.dumps({"keys": [public_jwk]}).encode("utf-8")
+
+    seen_requests: list[tuple[str, str]] = []
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return jwks_payload
+
+    def _fake_urlopen(req, timeout=5):
+        ua = req.get_header("User-agent") or ""
+        seen_requests.append((req.full_url, ua))
+        if "api.clerk.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+        return _FakeResponse()
+
+    import urllib.error
+
+    monkeypatch.delenv("CLERK_JWKS_URL", raising=False)
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test_dummy")
+    monkeypatch.setenv("CLERK_ISSUER", "https://clerk.example.test")
+    monkeypatch.setattr(auth, "_jwks_cache", None)
+    monkeypatch.setattr(auth.urllib.request, "urlopen", _fake_urlopen)
+
+    jwk_set = auth._fetch_jwks()
+    assert jwk_set["ua-kid-1"].key_id == "ua-kid-1"
+    assert len(seen_requests) == 2
+    assert seen_requests[0][0] == "https://api.clerk.com/v1/jwks"
+    assert seen_requests[1][0] == "https://clerk.example.test/.well-known/jwks.json"
+    assert all("FogModeBackend" in ua for _, ua in seen_requests)
+    monkeypatch.setattr(auth, "_jwks_cache", None)
