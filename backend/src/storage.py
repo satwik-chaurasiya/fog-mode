@@ -1,9 +1,10 @@
-"""Persistence layer for Fog Mode trips and alert logs using Upstash Redis."""
+"""Persistence layer for Fog Mode trips, logs, and rate limits using Upstash Redis."""
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -13,11 +14,13 @@ TRIPS_INDEX_KEY = "fogmode:trips"
 TRIP_KEY_PREFIX = "fogmode:trip:"
 LOGS_KEY_PREFIX = "fogmode:logs:"
 EXEC_KEY_PREFIX = "fogmode:exec:"
+RATE_LIMIT_KEY_PREFIX = "fogmode:rl:"
 MAX_LOGS_PER_TRIP = 30
+TRIP_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days retention for active trip PII
 
 
 class TripStore(Protocol):
-    """Abstract persistence contract for trip state, alert logs, and schedule idempotency."""
+    """Abstract persistence contract for trip state, alert logs, schedule idempotency, and rate limits."""
 
     backend_name: str
 
@@ -32,6 +35,8 @@ class TripStore(Protocol):
     def get_logs(self, trip_id: str, limit: int = MAX_LOGS_PER_TRIP) -> list[dict[str, Any]]: ...
 
     def claim_execution(self, execution_id: str, ttl_seconds: int = 86400) -> bool: ...
+
+    def increment_rate_limit(self, key: str, window_seconds: int) -> int: ...
 
     def ping(self) -> bool: ...
 
@@ -54,7 +59,7 @@ class RedisTripStore:
 
     def save_trip(self, trip: dict[str, Any]) -> None:
         trip_id = str(trip["tripId"])
-        self._redis.set(f"{TRIP_KEY_PREFIX}{trip_id}", json.dumps(trip))
+        self._redis.set(f"{TRIP_KEY_PREFIX}{trip_id}", json.dumps(trip), ex=TRIP_TTL_SECONDS)
         self._redis.sadd(TRIPS_INDEX_KEY, trip_id)
 
     def list_trips(self) -> list[dict[str, Any]]:
@@ -65,16 +70,21 @@ class RedisTripStore:
         keys = [f"{TRIP_KEY_PREFIX}{tid}" for tid in trip_ids]
         values = self._redis.mget(*keys)
         trips: list[dict[str, Any]] = []
-        for raw in values:
+        expired_ids: list[str] = []
+        for tid, raw in zip(trip_ids, values):
             if not raw:
+                expired_ids.append(str(tid))
                 continue
             trips.append(raw if isinstance(raw, dict) else json.loads(raw))
+        if expired_ids:
+            self._redis.srem(TRIPS_INDEX_KEY, *expired_ids)
         return trips
 
     def append_log(self, trip_id: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
         log_key = f"{LOGS_KEY_PREFIX}{trip_id}"
         self._redis.lpush(log_key, json.dumps(entry))
         self._redis.ltrim(log_key, 0, MAX_LOGS_PER_TRIP - 1)
+        self._redis.expire(log_key, TRIP_TTL_SECONDS)
         return self.get_logs(trip_id)
 
     def get_logs(self, trip_id: str, limit: int = MAX_LOGS_PER_TRIP) -> list[dict[str, Any]]:
@@ -102,6 +112,13 @@ class RedisTripStore:
         )
         return bool(result)
 
+    def increment_rate_limit(self, key: str, window_seconds: int) -> int:
+        rl_key = f"{RATE_LIMIT_KEY_PREFIX}{key}"
+        count = int(self._redis.incr(rl_key))
+        if count == 1:
+            self._redis.expire(rl_key, window_seconds)
+        return count
+
     def ping(self) -> bool:
         return bool(self._redis.ping())
 
@@ -115,6 +132,7 @@ class InMemoryTripStore:
         self._trips: dict[str, dict[str, Any]] = {}
         self._logs: dict[str, list[dict[str, Any]]] = {}
         self._executions: set[str] = set()
+        self._rate_limits: dict[str, tuple[int, float]] = {}
 
     def get_trip(self, trip_id: str) -> dict[str, Any] | None:
         item = self._trips.get(trip_id)
@@ -143,6 +161,16 @@ class InMemoryTripStore:
             return False
         self._executions.add(execution_id)
         return True
+
+    def increment_rate_limit(self, key: str, window_seconds: int) -> int:
+        now = time.monotonic()
+        count, reset_at = self._rate_limits.get(key, (0, now + window_seconds))
+        if now >= reset_at:
+            count = 0
+            reset_at = now + window_seconds
+        count += 1
+        self._rate_limits[key] = (count, reset_at)
+        return count
 
     def ping(self) -> bool:
         return True

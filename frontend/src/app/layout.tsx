@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Fog Mode — Winter Rail Connection Monitor",
   description:
-    "Serverless two-leg winter train connection risk engine with patchy GPS staleness protection, dynamic platform buffers, and AWS SNS alert deduplication.",
+    "Serverless two-leg winter train connection risk engine with patchy GPS staleness protection, dynamic platform buffers, and deduplicated escalation alerts.",
 };
 
 export default function RootLayout({

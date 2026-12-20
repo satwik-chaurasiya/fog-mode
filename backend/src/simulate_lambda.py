@@ -10,11 +10,14 @@ dynamodb = boto3.resource('dynamodb', region_name=region)
 sns = boto3.client('sns', region_name=region)
 
 def cors_headers():
+    allowed_origin = os.environ.get("ALLOWED_ORIGIN", "http://localhost:3000")
     return {
         "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "*",
-        "Access-Control-Allow-Methods": "OPTIONS,POST"
+        "Access-Control-Allow-Origin": allowed_origin,
+        "Access-Control-Allow-Headers": "Content-Type,Authorization",
+        "Access-Control-Allow-Methods": "OPTIONS,POST",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
     }
 
 def json_dumps(obj):
@@ -25,13 +28,12 @@ def json_dumps(obj):
     return json.dumps(decimal_to_float(obj), default=default)
 
 def handler(event, context):
-    print("Simulate event:", json.dumps(event))
-
     table_name = os.environ.get('TABLE_NAME', 'FogModeTrips')
     sns_topic_arn = os.environ.get('SNS_TOPIC_ARN', '')
     table = dynamodb.Table(table_name)
 
     http_method = event.get("requestContext", {}).get("http", {}).get("method") or event.get("httpMethod")
+    print(f"Simulate handler invoked: {http_method}")
     if http_method == "OPTIONS":
         return {
             "statusCode": 200,
@@ -141,9 +143,9 @@ def handler(event, context):
         }
 
     except Exception as e:
-        print("Error in simulation handler:", str(e))
+        print("Error in simulation handler:", repr(e))
         return {
             "statusCode": 500,
             "headers": cors_headers(),
-            "body": json_dumps({"error": str(e)})
+            "body": json_dumps({"error": "Internal server error"})
         }

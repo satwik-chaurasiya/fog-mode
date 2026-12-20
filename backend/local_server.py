@@ -59,11 +59,13 @@ import trips_lambda
 import simulate_lambda
 import evaluate_lambda
 
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "http://localhost:3000")
+
 class FogModeLocalHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+        self.send_header("Access-Control-Allow-Headers", "Content-Type,Authorization")
         self.send_header("Access-Control-Allow-Methods", "OPTIONS, GET, POST")
         self.end_headers()
 
@@ -133,7 +135,8 @@ class FogModeLocalHandler(BaseHTTPRequestHandler):
         self.send_response(status_code)
         for k, v in headers.items():
             self.send_header(k, v)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if "Access-Control-Allow-Origin" not in headers:
+            self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
         self.end_headers()
 
         if isinstance(body, str):
@@ -144,7 +147,7 @@ class FogModeLocalHandler(BaseHTTPRequestHandler):
     def send_error_response(self, status_code, err_dict):
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
         self.end_headers()
         self.wfile.write(json.dumps(err_dict).encode("utf-8"))
 

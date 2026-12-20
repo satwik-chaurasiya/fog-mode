@@ -5,11 +5,13 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import secrets
 import urllib.request
 import uuid
 from typing import Any
 
 from risk_engine import calculate_risk
+from schemas import is_safe_webhook_url
 from storage import TripStore
 
 STATE_HIERARCHY: dict[str, int] = {
@@ -35,6 +37,27 @@ def _normalize_platform(value: Any) -> str:
     if text.startswith("PF"):
         text = text.removeprefix("PF").strip()
     return text.lstrip("0") or text or "1"
+
+
+def _mask_email(email: str) -> str:
+    if not email or "@" not in email:
+        return ""
+    local, domain = email.split("@", 1)
+    prefix = local[0] if local else "*"
+    return f"{prefix}***@{domain}"
+
+
+def _mask_phone(phone: str) -> str:
+    if not phone:
+        return ""
+    if len(phone) <= 4:
+        return "****"
+    return f"{phone[:3]}{'*' * max(2, len(phone) - 7)}{phone[-4:]}"
+
+
+def _recipient_summary(item: dict[str, Any]) -> str:
+    parts = [p for p in (_mask_email(str(item.get("userEmail", ""))), _mask_phone(str(item.get("userPhone", "")))) if p]
+    return " / ".join(parts)
 
 
 def _recommended_signature(trains: list[dict[str, Any]] | None) -> list[str]:
@@ -72,31 +95,32 @@ def _evaluate_alert_decision(
 
 
 def _dispatch_optional_webhook_alert(trip: dict[str, Any], reason: str) -> None:
-    """Optionally notify an external webhook (or Resend email API if configured)."""
+    """Optionally notify an external HTTPS webhook (or Resend email API if configured)."""
     webhook_url = (os.environ.get("ALERT_WEBHOOK_URL") or "").strip()
     if webhook_url:
-        payload = json.dumps(
-            {
-                "tripId": trip.get("tripId"),
-                "riskState": trip.get("riskState"),
-                "riskScore": trip.get("riskScore"),
-                "userEmail": trip.get("userEmail"),
-                "userPhone": trip.get("userPhone"),
-                "reason": reason,
-                "recommendedNextTrains": trip.get("recommendedNextTrains", []),
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            webhook_url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=5):
-                pass
-        except Exception as exc:
-            print(f"[FogMode Alert] Webhook delivery failed for {trip.get('tripId')}: {exc}")
+        if not is_safe_webhook_url(webhook_url):
+            print("[FogMode Alert] Refused unsafe ALERT_WEBHOOK_URL target.")
+        else:
+            payload = json.dumps(
+                {
+                    "tripId": trip.get("tripId"),
+                    "riskState": trip.get("riskState"),
+                    "riskScore": trip.get("riskScore"),
+                    "reason": reason,
+                    "recommendedNextTrains": trip.get("recommendedNextTrains", []),
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                webhook_url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5):
+                    pass
+            except Exception as exc:
+                print(f"[FogMode Alert] Webhook delivery failed for {trip.get('tripId')}: {exc}")
 
     resend_key = (os.environ.get("RESEND_API_KEY") or "").strip()
     from_email = (os.environ.get("ALERT_FROM_EMAIL") or "").strip()
@@ -137,14 +161,23 @@ def _dispatch_optional_webhook_alert(trip: dict[str, Any], reason: str) -> None:
             print(f"[FogMode Alert] Resend email delivery failed for {trip.get('tripId')}: {exc}")
 
 
+def _authorize_item(item: dict[str, Any] | None, owner_id: str | None) -> dict[str, Any] | None:
+    if not item:
+        return None
+    if owner_id is not None and item.get("ownerId") not in (None, owner_id):
+        return None
+    return item
+
+
 def create_trip(
     payload: dict[str, Any],
     store: TripStore,
     now: datetime.datetime | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     now_dt = _utc_now(now)
     now_iso = now_dt.isoformat()
-    trip_id = f"FOG-{uuid.uuid4().hex[:6].upper()}"
+    trip_id = f"FOG-{secrets.token_urlsafe(12)}"
 
     leg1_in = dict(payload.get("leg1") or {})
     leg2_in = dict(payload.get("leg2") or {})
@@ -159,6 +192,7 @@ def create_trip(
 
     trip_data: dict[str, Any] = {
         "tripId": trip_id,
+        "ownerId": owner_id,
         "userEmail": payload.get("userEmail", ""),
         "userPhone": payload.get("userPhone", ""),
         "station": transfer_station,
@@ -171,14 +205,22 @@ def create_trip(
         "luggageLevel": payload.get("luggageLevel", "light"),
         "leg1": {
             "trainNo": str(leg1_in.get("trainNo", "")),
-            "scheduledArrival": leg1_in.get("scheduledArrival", now_iso),
+            "scheduledArrival": (
+                leg1_in["scheduledArrival"].isoformat()
+                if isinstance(leg1_in.get("scheduledArrival"), datetime.datetime)
+                else leg1_in.get("scheduledArrival", now_iso)
+            ),
             "delayMins": float(leg1_in.get("delayMins", 0.0)),
             "platform": leg1_pf,
-            "originalPlatform": _normalize_platform(leg1_in.get("originalPlatform", leg1_pf)),
+            "originalPlatform": _normalize_platform(leg1_in.get("originalPlatform") or leg1_pf),
         },
         "leg2": {
             "trainNo": str(leg2_in.get("trainNo", "")),
-            "scheduledDeparture": leg2_in.get("scheduledDeparture", now_iso),
+            "scheduledDeparture": (
+                leg2_in["scheduledDeparture"].isoformat()
+                if isinstance(leg2_in.get("scheduledDeparture"), datetime.datetime)
+                else leg2_in.get("scheduledDeparture", now_iso)
+            ),
             "platform": leg2_pf,
         },
         "lastUpdateTimestamp": now_iso,
@@ -202,7 +244,7 @@ def create_trip(
         "nextRiskScore": trip_data["riskScore"],
         "snsStatus": "INFO",
         "snsReason": f"Persisted in {store.backend_name} ({trip_id}). Vercel Schedule monitor active.",
-        "recipientSummary": f"{trip_data['userEmail']} / {trip_data['userPhone']}",
+        "recipientSummary": _recipient_summary(trip_data),
         "mode": "LIVE_API",
     }
     logs = store.append_log(trip_id, initial_log)
@@ -213,8 +255,9 @@ def get_trip(
     trip_id: str,
     store: TripStore,
     now: datetime.datetime | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    item = store.get_trip(trip_id)
+    item = _authorize_item(store.get_trip(trip_id), owner_id)
     if not item:
         return None
 
@@ -231,8 +274,9 @@ def simulate_trip(
     payload: dict[str, Any],
     store: TripStore,
     now: datetime.datetime | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    item = store.get_trip(trip_id)
+    item = _authorize_item(store.get_trip(trip_id), owner_id)
     if not item:
         return None
 
@@ -333,7 +377,7 @@ def simulate_trip(
         "nextRiskScore": int(item["riskScore"]),
         "snsStatus": sns_status,
         "snsReason": reason,
-        "recipientSummary": f"{item.get('userEmail', '')} / {item.get('userPhone', '')}",
+        "recipientSummary": _recipient_summary(item),
         "mode": "LIVE_API",
     }
     logs = store.append_log(trip_id, log_entry)
@@ -415,7 +459,7 @@ def evaluate_all_trips(
                     "nextRiskScore": int(item["riskScore"]),
                     "snsStatus": "TRIGGERED" if should_alert else "SUPPRESSED",
                     "snsReason": reason,
-                    "recipientSummary": f"{item.get('userEmail', '')} / {item.get('userPhone', '')}",
+                    "recipientSummary": _recipient_summary(item),
                     "mode": "LIVE_API",
                 },
             )

@@ -1,5 +1,4 @@
 import datetime
-import os
 import sys
 from pathlib import Path
 
@@ -14,6 +13,7 @@ for path in (BACKEND_DIR, SRC_DIR):
 
 import jobs  # noqa: E402
 import main  # noqa: E402
+from schemas import is_safe_webhook_url  # noqa: E402
 from service import evaluate_all_trips  # noqa: E402
 from storage import InMemoryTripStore, set_store  # noqa: E402
 from vercel.schedules import ScheduleMetadata  # noqa: E402
@@ -34,6 +34,8 @@ def test_health_and_trip_lifecycle(client):
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
     assert health.json()["storage"] == "memory"
+    assert health.headers["X-Content-Type-Options"] == "nosniff"
+    assert health.headers["Cache-Control"] == "no-store"
 
     create_resp = test_client.post(
         "/api/trips",
@@ -63,10 +65,13 @@ def test_health_and_trip_lifecycle(client):
     created = create_resp.json()
     trip_id = created["tripId"]
     assert trip_id.startswith("FOG-")
+    assert len(trip_id) >= 16
     assert created["riskState"] == "SAFE"
     assert created["leg1"]["originalPlatform"] == "2"
     assert created["transferStation"] == "Kanpur Central (CNB)"
     assert len(created["alertLogs"]) == 1
+    assert "traveler@fogmode.in" not in created["alertLogs"][0]["recipientSummary"]
+    assert "+919876543210" not in created["alertLogs"][0]["recipientSummary"]
 
     get_resp = test_client.get(f"/api/trips/{trip_id}")
     assert get_resp.status_code == 200
@@ -102,7 +107,6 @@ def test_simulate_string_platform_stale_dedup_and_reset(client):
     )
     trip_id = create_resp.json()["tripId"]
 
-    # Frontend sends platformChange as a string, e.g. "11"
     pf_resp = test_client.post(
         f"/api/trips/{trip_id}/simulate",
         json={"platformChange": "11", "actionLabel": "Platform Shift"},
@@ -112,7 +116,6 @@ def test_simulate_string_platform_stale_dedup_and_reset(client):
     assert pf_data["leg1"]["platform"] == "11"
     assert pf_data["leg1"]["originalPlatform"] == "2"
 
-    # Inject heavy delay + stale GPS to trigger AT_RISK or MISSED and alert
     delay_resp = test_client.post(
         f"/api/trips/{trip_id}/simulate",
         json={"delayMins": 35, "forceStaleMinutes": 30},
@@ -124,13 +127,11 @@ def test_simulate_string_platform_stale_dedup_and_reset(client):
     assert delayed["alertSent"] is True
     assert len(delayed["recommendedNextTrains"]) > 0
 
-    # Repeated poll at same state must deduplicate alert
     poll_resp = test_client.post(f"/api/trips/{trip_id}/simulate", json={})
     assert poll_resp.status_code == 200
     assert poll_resp.json()["alertSent"] is False
     assert poll_resp.json()["deduplicated"] is True
 
-    # Reset restores baseline delay and original platform
     reset_resp = test_client.post(
         f"/api/trips/{trip_id}/simulate",
         json={"reset": True},
@@ -165,7 +166,6 @@ def test_scheduled_evaluation_idempotency(client):
     )
     trip_id = create_resp.json()["tripId"]
 
-    # Force an un-alerted delay directly in stored state and evaluate via schedule job
     stored = store.get_trip(trip_id)
     assert stored is not None
     stored["leg1"]["delayMins"] = 30.0
@@ -178,12 +178,10 @@ def test_scheduled_evaluation_idempotency(client):
     assert first_run["evaluatedCount"] == 1
     assert first_run["alertCount"] == 1
 
-    # Duplicate delivery of the same execution_id must be skipped idempotently
     second_run = evaluate_all_trips(store=store, now=now, execution_id="exec-001", scheduled_at=now)
     assert second_run["skipped"] is True
     assert second_run["reason"] == "duplicate_execution"
 
-    # Also verify jobs.evaluate_connections calls through cleanly
     meta = ScheduleMetadata(
         schedule_id="sched-1",
         execution_id="exec-002",
@@ -197,3 +195,58 @@ def test_scheduled_evaluation_idempotency(client):
     updated = store.get_trip(trip_id)
     assert updated is not None
     assert updated["riskState"] == "MISSED"
+
+
+def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
+    test_client, store = client
+
+    # Extra unknown fields rejected
+    bad_extra = test_client.post(
+        "/api/trips",
+        json={
+            "userEmail": "a@example.com",
+            "userPhone": "+919876543210",
+            "evilField": "injected",
+            "leg1": {"trainNo": "12302", "scheduledArrival": "2026-12-21T06:15:00Z", "platform": "2"},
+            "leg2": {"trainNo": "12560", "scheduledDeparture": "2026-12-21T07:02:00Z", "platform": "2"},
+        },
+    )
+    assert bad_extra.status_code == 422
+
+    # Out-of-bounds delay rejected
+    bad_trip = test_client.post("/api/trips/bad-id-format/simulate", json={"delayMins": -5})
+    assert bad_trip.status_code == 422
+
+    # CORS rejects untrusted origin
+    cors_resp = test_client.options(
+        "/api/trips",
+        headers={"Origin": "https://untrusted.example.com", "Access-Control-Request-Method": "POST"},
+    )
+    assert cors_resp.headers.get("access-control-allow-origin") != "*"
+    assert cors_resp.headers.get("access-control-allow-origin") != "https://untrusted.example.com"
+
+    # Rate limiting enforces 429 when Redis-backed store exceeds threshold
+    store.backend_name = "upstash-redis"
+    for _ in range(20):
+        assert store.increment_rate_limit("create:testclient", 60) <= 20
+    rl_resp = test_client.post(
+        "/api/trips",
+        json={
+            "userEmail": "a@example.com",
+            "userPhone": "+919876543210",
+            "leg1": {"trainNo": "12302", "scheduledArrival": "2026-12-21T06:15:00Z", "platform": "2"},
+            "leg2": {"trainNo": "12560", "scheduledDeparture": "2026-12-21T07:02:00Z", "platform": "2"},
+        },
+    )
+    assert rl_resp.status_code == 429
+
+    # Optional admin key enforcement on /simulate
+    monkeypatch.setenv("ADMIN_API_KEY", "super-secret-admin-key")
+    forbidden = test_client.post("/api/trips/FOG-ABCDEF123456/simulate", json={})
+    assert forbidden.status_code == 403
+
+    # SSRF guard rejects non-HTTPS, localhost, and private IP webhooks
+    assert is_safe_webhook_url("http://hooks.example.com/alert") is False
+    assert is_safe_webhook_url("https://localhost/alert") is False
+    assert is_safe_webhook_url("https://169.254.169.254/latest/meta-data/") is False
+    assert is_safe_webhook_url("https://127.0.0.1/alert") is False
