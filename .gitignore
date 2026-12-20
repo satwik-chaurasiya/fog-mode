@@ -1,5 +1,6 @@
 # Vercel
 .vercel
+**/.vercel
 
 # Environment variables
 .env

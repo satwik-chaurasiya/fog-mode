@@ -1,8 +1,12 @@
 backend/.aws-sam
+backend/.vercel
+**/.vercel
 backend/tests
 backend/.pytest_cache
 backend/.venv
 backend/venv
+backend/uv.lock
+backend/pyproject.toml
 **/__pycache__
 *.pyc
 .git
