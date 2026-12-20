@@ -10,11 +10,14 @@ region = os.environ.get('AWS_DEFAULT_REGION', 'us-east-1')
 dynamodb = boto3.resource('dynamodb', region_name=region)
 
 def cors_headers():
+    allowed_origin = os.environ.get("ALLOWED_ORIGIN", "http://localhost:3000")
     return {
         "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "*",
-        "Access-Control-Allow-Methods": "OPTIONS,GET,POST"
+        "Access-Control-Allow-Origin": allowed_origin,
+        "Access-Control-Allow-Headers": "Content-Type,Authorization",
+        "Access-Control-Allow-Methods": "OPTIONS,GET,POST",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
     }
 
 def json_dumps(obj):
@@ -25,13 +28,12 @@ def json_dumps(obj):
     return json.dumps(decimal_to_float(obj), default=default)
 
 def handler(event, context):
-    print("Received event:", json.dumps(event))
-
     table_name = os.environ.get('TABLE_NAME', 'FogModeTrips')
     table = dynamodb.Table(table_name)
 
     http_method = event.get("requestContext", {}).get("http", {}).get("method") or event.get("httpMethod")
     path = event.get("rawPath") or event.get("path") or ""
+    print(f"Trips handler invoked: {http_method} {path}")
 
     if http_method == "OPTIONS":
         return {
@@ -117,9 +119,9 @@ def handler(event, context):
             }
 
     except Exception as e:
-        print("Error processing request:", str(e))
+        print("Error processing request:", repr(e))
         return {
             "statusCode": 500,
             "headers": cors_headers(),
-            "body": json_dumps({"error": str(e)})
+            "body": json_dumps({"error": "Internal server error"})
         }

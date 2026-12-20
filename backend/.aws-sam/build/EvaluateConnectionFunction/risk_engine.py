@@ -55,8 +55,13 @@ def get_backup_trains(station, reference_time=None):
             "trainName": t["trainName"],
             "destination": t["destination"],
             "scheduledDeparture": dep_time.isoformat(),
+            "departureTime": dep_time.isoformat(),
             "estimatedWaitMins": t["estimatedWaitMins"],
-            "platform": t["platform"]
+            "headwayMins": t["estimatedWaitMins"],
+            "platform": t["platform"],
+            "reliabilityTag": "High Fog Punctuality",
+            "seatsStatus": "Available",
+            "viable": True,
         })
     return results[:2]
 
