@@ -246,13 +246,13 @@ export function TripSetupForm() {
       {/* Main 2-Leg Trip Setup Form */}
       <form
         onSubmit={handleSubmit}
-        className="frost-card rounded-2xl p-5 sm:p-7 lg:col-span-8"
+        className="frost-card min-w-0 rounded-2xl p-5 sm:p-7 lg:col-span-8"
       >
         {/* Quick-Fill Demo Banner */}
-        <div className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-sky-400/30 bg-gradient-to-r from-sky-950/70 via-slate-900/90 to-cyan-950/50 p-4 sm:flex-row sm:items-center">
-          <div className="space-y-1">
+        <div className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-sky-400/30 bg-gradient-to-r from-sky-950/70 via-slate-900/90 to-cyan-950/50 p-4 md:flex-row md:items-center">
+          <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
-              <Snowflake className="h-3.5 w-3.5" />
+              <Snowflake className="h-3.5 w-3.5 shrink-0" />
               1-Click Hackathon Demo Preset
             </div>
             <p className="text-sm text-slate-200">
@@ -263,14 +263,14 @@ export function TripSetupForm() {
               (47m gap, Major Hub, PF 2).
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="shrink-0 max-w-full">
             <button
               type="button"
               onClick={handleLoadDemo}
-              className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-sky-300/50 bg-sky-400 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.35)] transition-all hover:bg-sky-300 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="inline-flex w-full max-w-full items-center justify-center gap-2 rounded-xl border border-sky-300/50 bg-sky-400 px-4 py-2.5 text-center text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.35)] transition-all hover:bg-sky-300 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white md:w-auto"
             >
-              <Sparkles className="h-4 w-4" />
-              Load Demo Winter Trip (Delhi -&gt; Kanpur -&gt; Varanasi)
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>Load Demo Winter Trip</span>
             </button>
           </div>
         </div>
@@ -696,7 +696,7 @@ export function TripSetupForm() {
       </form>
 
       {/* Right Column: Live Pre-flight Transfer Window Preview */}
-      <aside className="space-y-4 lg:col-span-4">
+      <aside className="min-w-0 space-y-4 lg:col-span-4">
         <div className="frost-card rounded-2xl p-5">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-sky-300">
