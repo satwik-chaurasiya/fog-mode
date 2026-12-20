@@ -2,7 +2,9 @@ import datetime
 import sys
 from pathlib import Path
 
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -11,8 +13,10 @@ for path in (BACKEND_DIR, SRC_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+import auth  # noqa: E402
 import jobs  # noqa: E402
 import main  # noqa: E402
+from auth import AuthContext, set_auth_verifier, verify_clerk_token  # noqa: E402
 from schemas import is_safe_webhook_url  # noqa: E402
 from service import evaluate_all_trips  # noqa: E402
 from storage import InMemoryTripStore, set_store  # noqa: E402
@@ -23,17 +27,19 @@ from vercel.schedules import ScheduleMetadata  # noqa: E402
 def client():
     store = InMemoryTripStore()
     set_store(store)
-    yield TestClient(main.app), store
+    current_user = {"ctx": AuthContext(user_id="user_alpha", role="user", is_admin=False)}
+    set_auth_verifier(lambda _req: current_user["ctx"])
+    yield TestClient(main.app), store, current_user
+    set_auth_verifier(None)
     set_store(None)
 
 
 def test_health_and_trip_lifecycle(client):
-    test_client, _store = client
+    test_client, _store, _user = client
 
     health = test_client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["status"] == "ok"
-    assert health.json()["storage"] == "memory"
+    assert health.json() == {"status": "ok"}
     assert health.headers["X-Content-Type-Options"] == "nosniff"
     assert health.headers["Cache-Control"] == "no-store"
 
@@ -66,6 +72,7 @@ def test_health_and_trip_lifecycle(client):
     trip_id = created["tripId"]
     assert trip_id.startswith("FOG-")
     assert len(trip_id) >= 16
+    assert created["ownerId"] == "user_alpha"
     assert created["riskState"] == "SAFE"
     assert created["leg1"]["originalPlatform"] == "2"
     assert created["transferStation"] == "Kanpur Central (CNB)"
@@ -83,8 +90,81 @@ def test_health_and_trip_lifecycle(client):
     assert missing_resp.status_code == 404
 
 
+def test_ownership_idor_and_admin_authorization(client):
+    test_client, _store, current_user = client
+
+    create_resp = test_client.post(
+        "/api/trips",
+        json={
+            "userEmail": "alpha@fogmode.in",
+            "userPhone": "+919876543210",
+            "leg1": {"trainNo": "12302", "scheduledArrival": "2026-12-21T06:15:00Z", "platform": "2"},
+            "leg2": {"trainNo": "12560", "scheduledDeparture": "2026-12-21T07:02:00Z", "platform": "2"},
+        },
+    )
+    assert create_resp.status_code == 201
+    trip_id = create_resp.json()["tripId"]
+
+    # Regular non-admin user cannot access admin overview
+    assert test_client.get("/api/admin/overview").status_code == 403
+
+    # Different user (IDOR attempt) cannot read, view logs, or mutate another user's trip
+    current_user["ctx"] = AuthContext(user_id="user_beta", role="user", is_admin=False)
+    assert test_client.get(f"/api/trips/{trip_id}").status_code == 404
+    assert test_client.get(f"/api/trips/{trip_id}/logs").status_code == 404
+    assert test_client.post(f"/api/trips/{trip_id}/simulate", json={"delayMins": 25}).status_code == 404
+
+    # Admin user can access admin overview with masked PII
+    current_user["ctx"] = AuthContext(user_id="user_admin", role="admin", is_admin=True)
+    admin_resp = test_client.get("/api/admin/overview")
+    assert admin_resp.status_code == 200
+    body = admin_resp.json()
+    assert body["activeTripCount"] == 1
+    assert "alpha@fogmode.in" not in str(body)
+
+
+def test_unauthenticated_requests_and_jwt_verification(monkeypatch):
+    store = InMemoryTripStore()
+    set_store(store)
+    set_auth_verifier(None)
+    try:
+        anon_client = TestClient(main.app)
+        assert anon_client.post("/api/trips", json={}).status_code == 401
+        assert anon_client.get("/api/trips/FOG-ABCDEF123456").status_code == 401
+        assert anon_client.post("/api/trips/FOG-ABCDEF123456/simulate", json={}).status_code == 401
+        assert anon_client.get("/api/admin/overview").status_code == 401
+
+        # Verify RS256 Clerk JWT parsing and signature verification
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
+        public_jwk["kid"] = "test-kid-1"
+        jwk_set = jwt.PyJWKSet.from_dict({"keys": [public_jwk]})
+
+        monkeypatch.setenv("CLERK_ISSUER", "https://clerk.example.test")
+        monkeypatch.setattr(auth, "_fetch_jwks", lambda: jwk_set)
+
+        now_ts = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        token = jwt.encode(
+            {
+                "sub": "user_jwt_123",
+                "iss": "https://clerk.example.test",
+                "exp": now_ts + 300,
+                "metadata": {"role": "admin"},
+            },
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "test-kid-1"},
+        )
+        ctx = verify_clerk_token(token)
+        assert ctx.user_id == "user_jwt_123"
+        assert ctx.is_admin is True
+    finally:
+        set_auth_verifier(None)
+        set_store(None)
+
+
 def test_simulate_string_platform_stale_dedup_and_reset(client):
-    test_client, _store = client
+    test_client, _store, _user = client
 
     create_resp = test_client.post(
         "/api/trips",
@@ -143,7 +223,7 @@ def test_simulate_string_platform_stale_dedup_and_reset(client):
 
 
 def test_scheduled_evaluation_idempotency(client):
-    test_client, store = client
+    test_client, store, _user = client
 
     create_resp = test_client.post(
         "/api/trips",
@@ -198,9 +278,8 @@ def test_scheduled_evaluation_idempotency(client):
 
 
 def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
-    test_client, store = client
+    test_client, store, _user = client
 
-    # Extra unknown fields rejected
     bad_extra = test_client.post(
         "/api/trips",
         json={
@@ -213,11 +292,9 @@ def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
     )
     assert bad_extra.status_code == 422
 
-    # Out-of-bounds delay rejected
     bad_trip = test_client.post("/api/trips/bad-id-format/simulate", json={"delayMins": -5})
     assert bad_trip.status_code == 422
 
-    # CORS rejects untrusted origin
     cors_resp = test_client.options(
         "/api/trips",
         headers={"Origin": "https://untrusted.example.com", "Access-Control-Request-Method": "POST"},
@@ -225,7 +302,6 @@ def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
     assert cors_resp.headers.get("access-control-allow-origin") != "*"
     assert cors_resp.headers.get("access-control-allow-origin") != "https://untrusted.example.com"
 
-    # Rate limiting enforces 429 when Redis-backed store exceeds threshold
     store.backend_name = "upstash-redis"
     for _ in range(20):
         assert store.increment_rate_limit("create:testclient", 60) <= 20
@@ -240,12 +316,10 @@ def test_input_validation_cors_and_ssrf_guards(client, monkeypatch):
     )
     assert rl_resp.status_code == 429
 
-    # Optional admin key enforcement on /simulate
     monkeypatch.setenv("ADMIN_API_KEY", "super-secret-admin-key")
     forbidden = test_client.post("/api/trips/FOG-ABCDEF123456/simulate", json={})
     assert forbidden.status_code == 403
 
-    # SSRF guard rejects non-HTTPS, localhost, and private IP webhooks
     assert is_safe_webhook_url("http://hooks.example.com/alert") is False
     assert is_safe_webhook_url("https://localhost/alert") is False
     assert is_safe_webhook_url("https://169.254.169.254/latest/meta-data/") is False

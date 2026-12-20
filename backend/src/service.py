@@ -161,10 +161,17 @@ def _dispatch_optional_webhook_alert(trip: dict[str, Any], reason: str) -> None:
             print(f"[FogMode Alert] Resend email delivery failed for {trip.get('tripId')}: {exc}")
 
 
-def _authorize_item(item: dict[str, Any] | None, owner_id: str | None) -> dict[str, Any] | None:
+def _authorize_item(
+    item: dict[str, Any] | None,
+    owner_id: str | None,
+    *,
+    is_admin: bool = False,
+) -> dict[str, Any] | None:
     if not item:
         return None
-    if owner_id is not None and item.get("ownerId") not in (None, owner_id):
+    if is_admin:
+        return item
+    if owner_id is not None and item.get("ownerId") != owner_id:
         return None
     return item
 
@@ -256,8 +263,10 @@ def get_trip(
     store: TripStore,
     now: datetime.datetime | None = None,
     owner_id: str | None = None,
+    *,
+    is_admin: bool = False,
 ) -> dict[str, Any] | None:
-    item = _authorize_item(store.get_trip(trip_id), owner_id)
+    item = _authorize_item(store.get_trip(trip_id), owner_id, is_admin=is_admin)
     if not item:
         return None
 
@@ -275,8 +284,10 @@ def simulate_trip(
     store: TripStore,
     now: datetime.datetime | None = None,
     owner_id: str | None = None,
+    *,
+    is_admin: bool = False,
 ) -> dict[str, Any] | None:
-    item = _authorize_item(store.get_trip(trip_id), owner_id)
+    item = _authorize_item(store.get_trip(trip_id), owner_id, is_admin=is_admin)
     if not item:
         return None
 
@@ -388,6 +399,41 @@ def simulate_trip(
         "alertReason": reason,
         "deduplicated": not should_alert,
         "alertLogs": logs,
+    }
+
+
+def get_trip_logs(
+    trip_id: str,
+    store: TripStore,
+    owner_id: str | None = None,
+    *,
+    is_admin: bool = False,
+) -> list[dict[str, Any]] | None:
+    item = _authorize_item(store.get_trip(trip_id), owner_id, is_admin=is_admin)
+    if not item:
+        return None
+    return store.get_logs(trip_id)
+
+
+def get_admin_overview(store: TripStore) -> dict[str, Any]:
+    """Return masked operational trip summaries for authenticated administrators."""
+    trips = store.list_trips()
+    summaries = [
+        {
+            "tripId": t.get("tripId"),
+            "transferStation": t.get("transferStation"),
+            "riskState": t.get("riskState"),
+            "riskScore": t.get("riskScore"),
+            "dataFreshness": t.get("dataFreshness"),
+            "lastUpdatedAt": t.get("lastUpdatedAt"),
+            "recipient": _recipient_summary(t),
+        }
+        for t in trips[:100]
+    ]
+    return {
+        "storage": store.backend_name,
+        "activeTripCount": len(trips),
+        "trips": summaries,
     }
 
 

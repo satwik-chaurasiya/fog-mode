@@ -2,6 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import {
   CloudFog,
   Cpu,
@@ -9,6 +10,7 @@ import {
   Radio,
   ArrowLeft,
   Info,
+  ShieldCheck,
 } from "lucide-react";
 import {
   getConfiguredApiUrl,
@@ -153,6 +155,40 @@ export function TopNav({
               </p>
             </div>
           )}
+
+          <Show when="signed-out">
+            <div className="flex items-center gap-2">
+              <SignInButton>
+                <button
+                  type="button"
+                  className="rounded-full border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-sky-400/50 hover:text-white"
+                >
+                  Sign in
+                </button>
+              </SignInButton>
+              <SignUpButton>
+                <button
+                  type="button"
+                  className="rounded-full bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400"
+                >
+                  Sign up
+                </button>
+              </SignUpButton>
+            </div>
+          </Show>
+
+          <Show when="signed-in">
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-amber-400/50 hover:text-amber-200"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                <span>Admin</span>
+              </Link>
+              <UserButton />
+            </div>
+          </Show>
         </div>
       </div>
     </header>

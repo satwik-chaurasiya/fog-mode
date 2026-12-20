@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
 import {
   ArrowLeft,
   Mail,
@@ -28,6 +29,7 @@ import { FogSimulatorDrawer } from "@/components/FogSimulatorDrawer";
 
 export function TripDashboardClient() {
   const params = useParams<{ id: string }>();
+  const { isLoaded, getToken } = useAuth();
   const tripId = decodeURIComponent(params?.id ?? "demo-winter-trip");
 
   const [trip, setTrip] = useState<TripData | null>(null);
@@ -44,11 +46,13 @@ export function TripDashboardClient() {
   }, []);
 
   useEffect(() => {
+    if (!isLoaded) return;
     let cancelled = false;
 
     async function syncTrip() {
       try {
-        const data = await fetchTrip(tripId);
+        const token = await getToken();
+        const data = await fetchTrip(tripId, token);
         if (cancelled) return;
         setTrip(data);
         setLogs(getTripLogs(tripId));
@@ -71,7 +75,7 @@ export function TripDashboardClient() {
     return () => {
       cancelled = true;
     };
-  }, [tripId, refreshTick]);
+  }, [tripId, refreshTick, isLoaded, getToken]);
 
   const runSimulation = async (
     actionKey: string,
@@ -82,7 +86,8 @@ export function TripDashboardClient() {
     setBusyAction(actionKey);
     setError(null);
     try {
-      const result = await simulateTripEvent(tripId, payload, label, trip);
+      const token = await getToken();
+      const result = await simulateTripEvent(tripId, payload, label, trip, token);
       setTrip(result.trip);
       setLogs(getTripLogs(tripId));
     } catch (err) {

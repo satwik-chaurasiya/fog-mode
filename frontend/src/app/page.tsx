@@ -1,6 +1,8 @@
+import { Suspense } from "react";
+import { Show, SignInButton, SignUpButton } from "@clerk/nextjs";
 import { TopNav } from "@/components/TopNav";
 import { TripSetupForm } from "@/components/TripSetupForm";
-import { CloudFog, ShieldAlert, RadioTower } from "lucide-react";
+import { CloudFog, ShieldAlert, RadioTower, LockKeyhole } from "lucide-react";
 
 export default function HomePage() {
   return (
@@ -37,7 +39,57 @@ export default function HomePage() {
           </div>
         </section>
 
-        <TripSetupForm />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-slate-800/80 bg-slate-900/50 p-8 text-sm text-slate-400">
+              Checking authentication session...
+            </div>
+          }
+        >
+          <Show
+            when="signed-in"
+            fallback={
+              <div className="rounded-2xl border border-slate-800/80 bg-slate-900/60 p-8 shadow-2xl backdrop-blur">
+                <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
+                  <div className="max-w-2xl space-y-2">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-300">
+                      <LockKeyhole className="h-3.5 w-3.5" />
+                      Authenticated Workspace Required
+                    </div>
+                    <h2 className="text-xl font-semibold text-white">
+                      Sign in to configure and monitor live connections
+                    </h2>
+                    <p className="text-sm text-slate-300">
+                      Trips, recipient alert contacts, and simulation logs are
+                      scoped to your authenticated Clerk account and persisted in
+                      encrypted Upstash Redis storage.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <SignInButton>
+                      <button
+                        type="button"
+                        className="rounded-xl border border-slate-700 bg-slate-800 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:border-sky-400/50 hover:bg-slate-700"
+                      >
+                        Sign in
+                      </button>
+                    </SignInButton>
+                    <SignUpButton>
+                      <button
+                        type="button"
+                        className="rounded-xl bg-sky-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-400"
+                      >
+                        Create account
+                      </button>
+                    </SignUpButton>
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            <TripSetupForm />
+          </Show>
+        </Suspense>
       </main>
     </div>
   );

@@ -242,9 +242,20 @@ function normalizeApiTrip(
   };
 }
 
+function buildApiHeaders(
+  token?: string | null,
+  withJsonBody = false
+): HeadersInit {
+  return {
+    ...(withJsonBody ? { "Content-Type": "application/json" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 export async function createTrip(
   payload: CreateTripPayload,
-  routeMeta?: TripRouteMeta
+  routeMeta?: TripRouteMeta,
+  token?: string | null
 ): Promise<TripData> {
   if (shouldUseMockEngine()) {
     return createMockTrip(payload, routeMeta);
@@ -253,7 +264,8 @@ export async function createTrip(
   const apiUrl = getConfiguredApiUrl();
   const res = await fetch(`${apiUrl}/trips`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    headers: buildApiHeaders(token, true),
     body: JSON.stringify({
       ...payload,
       ...(routeMeta
@@ -308,7 +320,10 @@ export async function createTrip(
   return normalized;
 }
 
-export async function fetchTrip(tripId: string): Promise<TripData> {
+export async function fetchTrip(
+  tripId: string,
+  token?: string | null
+): Promise<TripData> {
   if (shouldUseMockEngine()) {
     return getMockTrip(tripId);
   }
@@ -316,6 +331,8 @@ export async function fetchTrip(tripId: string): Promise<TripData> {
   const apiUrl = getConfiguredApiUrl();
   const res = await fetch(`${apiUrl}/trips/${encodeURIComponent(tripId)}`, {
     cache: "no-store",
+    credentials: "same-origin",
+    headers: buildApiHeaders(token),
   });
 
   if (!res.ok) {
@@ -335,7 +352,8 @@ export async function simulateTripEvent(
   tripId: string,
   payload: SimulatePayload,
   actionLabel: string,
-  previousTrip?: TripData
+  previousTrip?: TripData,
+  token?: string | null
 ): Promise<{ trip: TripData; logEntry: AlertLogEntry }> {
   if (shouldUseMockEngine()) {
     return simulateMockTrip(tripId, payload, actionLabel);
@@ -350,7 +368,8 @@ export async function simulateTripEvent(
     `${apiUrl}/trips/${encodeURIComponent(tripId)}/simulate`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      headers: buildApiHeaders(token, true),
       body: JSON.stringify(bodyToSend),
     }
   );
@@ -371,7 +390,7 @@ export async function simulateTripEvent(
     typeof rawTrip.riskState === "string";
   const nextTrip = hasCoreTripFields
     ? normalizeApiTrip(rawTrip, tripId)
-    : await fetchTrip(tripId);
+    : await fetchTrip(tripId, token);
 
   if (Array.isArray(data.alertLogs) && data.alertLogs.length > 0) {
     const synced = setStoredLogs(tripId, data.alertLogs as AlertLogEntry[]);

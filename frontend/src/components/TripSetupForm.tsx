@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useAuth } from "@clerk/nextjs";
 import {
   TrainFront,
   Sparkles,
@@ -70,6 +71,7 @@ function createEmptyInitialForm(): FormState {
 
 export function TripSetupForm() {
   const router = useRouter();
+  const { getToken } = useAuth();
   const [form, setForm] = useState<FormState>(createEmptyInitialForm);
   const [demoLoaded, setDemoLoaded] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -189,6 +191,7 @@ export function TripSetupForm() {
 
     setSubmitting(true);
     try {
+      const token = await getToken();
       const created = await createTrip(
         {
           userEmail: activeForm.userEmail.trim() || "traveler@fogmode.in",
@@ -218,7 +221,8 @@ export function TripSetupForm() {
           leg2Name:
             activeForm.leg2Name.trim() ||
             `Train ${activeForm.leg2TrainNo.trim()}`,
-        }
+        },
+        token
       );
 
       router.push(`/trip/${encodeURIComponent(created.tripId)}`);

@@ -15,8 +15,15 @@ SRC_DIR = FilePath(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from auth import AuthContext, require_admin, require_auth  # noqa: E402
 from schemas import CreateTripRequest, SimulateTripRequest, TRIP_ID_PATTERN  # noqa: E402
-from service import create_trip, get_trip, simulate_trip  # noqa: E402
+from service import (  # noqa: E402
+    create_trip,
+    get_admin_overview,
+    get_trip,
+    get_trip_logs,
+    simulate_trip,
+)
 from storage import get_store  # noqa: E402
 
 IS_PROD = os.environ.get("VERCEL_ENV") == "production"
@@ -53,6 +60,7 @@ def _allowed_origins() -> list[str]:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins(),
+    allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Admin-Key"],
 )
@@ -103,32 +111,32 @@ router = APIRouter()
 
 
 @router.get("/health")
-def health_check() -> dict[str, Any]:
+def health_check() -> dict[str, str]:
     store = get_store()
     redis_ok = store.ping()
     return {
         "status": "ok" if redis_ok else "degraded",
-        "storage": store.backend_name,
-        "environment": os.environ.get("VERCEL_ENV", "local"),
     }
 
 
 @router.post("/trips", status_code=status.HTTP_201_CREATED)
 def create_trip_endpoint(
     payload: CreateTripRequest,
+    user: AuthContext = Depends(require_auth),
     _: None = Depends(rate_limit("create", limit=20, window_seconds=60)),
 ) -> dict[str, Any]:
     store = get_store()
-    return create_trip(payload.model_dump(), store)
+    return create_trip(payload.model_dump(), store, owner_id=user.user_id)
 
 
 @router.get("/trips/{trip_id}")
 def get_trip_endpoint(
     trip_id: str = TRIP_ID_PATH,
+    user: AuthContext = Depends(require_auth),
     _: None = Depends(rate_limit("read", limit=60, window_seconds=60)),
 ) -> dict[str, Any]:
     store = get_store()
-    trip = get_trip(trip_id, store)
+    trip = get_trip(trip_id, store, owner_id=user.user_id, is_admin=user.is_admin)
     if not trip:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -141,11 +149,18 @@ def get_trip_endpoint(
 def simulate_trip_endpoint(
     payload: SimulateTripRequest,
     trip_id: str = TRIP_ID_PATH,
+    user: AuthContext = Depends(require_auth),
     _rl: None = Depends(rate_limit("simulate", limit=30, window_seconds=60)),
     _adm: None = Depends(verify_optional_admin_key),
 ) -> dict[str, Any]:
     store = get_store()
-    updated = simulate_trip(trip_id, payload.model_dump(exclude_none=True), store)
+    updated = simulate_trip(
+        trip_id,
+        payload.model_dump(exclude_none=True),
+        store,
+        owner_id=user.user_id,
+        is_admin=user.is_admin,
+    )
     if not updated:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -157,16 +172,26 @@ def simulate_trip_endpoint(
 @router.get("/trips/{trip_id}/logs")
 def get_trip_logs_endpoint(
     trip_id: str = TRIP_ID_PATH,
+    user: AuthContext = Depends(require_auth),
     _: None = Depends(rate_limit("read", limit=60, window_seconds=60)),
 ) -> dict[str, Any]:
     store = get_store()
-    trip = store.get_trip(trip_id)
-    if not trip:
+    logs = get_trip_logs(trip_id, store, owner_id=user.user_id, is_admin=user.is_admin)
+    if logs is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Trip {trip_id} not found",
         )
-    return {"tripId": trip_id, "logs": store.get_logs(trip_id)}
+    return {"tripId": trip_id, "logs": logs}
+
+
+@router.get("/admin/overview")
+def admin_overview_endpoint(
+    _admin: AuthContext = Depends(require_admin),
+    _: None = Depends(rate_limit("admin", limit=30, window_seconds=60)),
+) -> dict[str, Any]:
+    store = get_store()
+    return get_admin_overview(store)
 
 
 # Serve both /api/* (through Vercel Services top-level rewrite) and /* (direct local runs).
